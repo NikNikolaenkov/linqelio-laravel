@@ -8,6 +8,8 @@ use Linqelio\Laravel\Data\Chats\ChatMember;
 use Linqelio\Laravel\Data\Enums\ChatMemberOutcome;
 use Linqelio\Laravel\Data\Enums\ChatRemovalOutcome;
 use Linqelio\Laravel\Data\Enums\ChatRole;
+use Linqelio\Laravel\Data\Enums\ChatRosterHiddenReason;
+use Linqelio\Laravel\Data\Enums\ChatRosterRole;
 use Linqelio\Laravel\Data\Enums\ChatType;
 use Linqelio\Laravel\Data\Enums\ErrorCode;
 use Linqelio\Laravel\Exceptions\ConversationException;
@@ -46,6 +48,50 @@ it('lists the chats the account administers', function (): void {
         ->and($chats->chats[0]->canInvite)->toBeTrue()
         ->and($chats->chats[0]->canRemove)->toBeFalse()
         ->and($chats->chats[0]->conversationId)->toBe('cv-1');
+});
+
+it('lists who is in a chat, owner first', function (): void {
+    Http::fake(['*/channels/ch-1/chats/chat:1234567890/members' => Http::response([
+        'channelId' => 'ch-1',
+        'chatId' => 'chat:1234567890',
+        'title' => 'Kovalenko family order',
+        'complete' => true,
+        'hiddenReason' => null,
+        'items' => [
+            ['providerId' => '111', 'role' => 'owner', 'bot' => false, 'name' => 'Olena Kovalenko', 'username' => 'olenak', 'phone' => '+380501234567', 'contactId' => 'c-1'],
+            ['providerId' => '222', 'role' => 'member', 'bot' => true, 'name' => 'Order bot', 'username' => 'order_bot', 'phone' => null, 'contactId' => null],
+        ],
+    ])]);
+
+    $roster = Linqelio::chats()->members('ch-1', 'chat:1234567890');
+
+    expect($roster->complete)->toBeTrue()
+        ->and($roster->hiddenReason)->toBeNull()
+        ->and($roster->title)->toBe('Kovalenko family order')
+        ->and($roster->members)->toHaveCount(2)
+        ->and($roster->members[0]->role)->toBe(ChatRosterRole::Owner)
+        ->and($roster->members[0]->phone)->toBe('+380501234567')
+        ->and($roster->members[0]->contactId)->toBe('c-1')
+        ->and($roster->members[1]->role)->toBe(ChatRosterRole::Member)
+        ->and($roster->members[1]->bot)->toBeTrue()
+        ->and($roster->members[1]->phone)->toBeNull();
+});
+
+it('says why a member list is missing', function (): void {
+    Http::fake(['*' => Http::response([
+        'channelId' => 'ch-1',
+        'chatId' => 'channel:1987654321',
+        'title' => 'Big channel',
+        'complete' => false,
+        'hiddenReason' => 'too_large',
+        'items' => [],
+    ])]);
+
+    $roster = Linqelio::chats()->members('ch-1', 'channel:1987654321');
+
+    expect($roster->complete)->toBeFalse()
+        ->and($roster->hiddenReason)->toBe(ChatRosterHiddenReason::TooLarge)
+        ->and($roster->members)->toBe([]);
 });
 
 it('adds people by phone and reports each one', function (): void {

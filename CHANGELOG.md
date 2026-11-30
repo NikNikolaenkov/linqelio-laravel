@@ -9,6 +9,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Contract fixture synced with Linqelio's Telegram chat roster and access alert
+  (Linqelio #474, #475; ADR-0134).
+  - **`chats()->members()`** (`listChatMembers`): who is in a chat the account
+    administers, owner and admins first — also a chat nobody has written in.
+    `ChatMemberRoster` of `ChatRosterMember`; when Telegram hides the list,
+    `complete` is false and `hiddenReason` (`ChatRosterHiddenReason`) says why.
+    New enum `ChatRosterRole` (`owner`, `admin`, `member`).
+  - **`AlertType::ChatAccessLost`** (`chat.access_lost`): another admin took the
+    account's admin rights in a chat away or removed it from the chat. The
+    matching `chat.admin_rights_changed` webhook arrives through
+    `WebhookReceived`.
 - Contract fixture synced with Linqelio's Telegram chat members (#319, #320,
   #337, #338; ADR-0134, ADR-0138), Google Chat channels (#325–#329, ADR-0135)
   and Telegram archive import (#330–#334, ADR-0137).

@@ -10216,6 +10216,106 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
 
+  /channels/{id}/chats/{chatId}/members:
+    get:
+      operationId: listChatMembers
+      x-permission: 'channels:manage'
+      x-platform-support: none
+      summary: List the members of a Telegram chat where the channel's account is an admin
+      # Inventory of a managed chat by its address (the owner's request,
+      # 25.11.2026): works right after the account is made an admin, before the
+      # chat has a conversation.
+      description: >
+        Reads the members of a group, supergroup or channel of a Telegram
+        account channel (`tg_client`) straight from Telegram, by the chat
+        address that `listChannelChats` shows (`chat:<id>` or
+        `channel:<id>`) — whether or not the chat has a conversation yet, so
+        an account just made an admin can take stock of a chat at once. Each
+        member has their numeric Telegram id (`providerId`, the address the
+        member commands and the events use), their role (`owner`, `admin`,
+        `member`), whether they are a bot, and, when Telegram discloses them,
+        their phone, @username and name. `contactId` is set when the person
+        is already a contact of the cabinet; reading the list creates no
+        contacts.
+
+
+        `complete` is false when Telegram does not show this account the
+        member list (`hiddenReason`: `hidden` — the chat hides its members
+        from this account; `too_large` — more than 2000 members): `items` is
+        then empty. Needs a connected Telegram account channel (else 409
+        `channel.capability_unsupported` / `channel.not_connected`), a chat
+        that exists among the account's chats (404 `chat.not_found`) and
+        `channels:manage` on the channel; for a channel outside the caller's
+        scope the answer is 404 `channel.not_found`. A platform rate limit is
+        503 `provider.unavailable` with `Retry-After`.
+      x-mcp:
+        expose: true
+        readOnly: true
+        destructive: false
+        idempotent: true
+      tags:
+        - channels
+      parameters:
+        - $ref: '#/components/parameters/ChannelId'
+        - $ref: '#/components/parameters/ChatAddress'
+      x-error-codes:
+        - validation.invalid_request
+        - auth.invalid_key
+        - auth.key_expired
+        - auth.forbidden_scope
+        - auth.session_invalid
+        - auth.second_factor_required
+        - tenancy.cross_cabinet_denied
+        - channel.not_found
+        - channel.not_connected
+        - channel.capability_unsupported
+        - chat.not_found
+        - chat.admin_required
+        - provider.upstream_error
+        - provider.unavailable
+      responses:
+        '200':
+          description: The chat's members, as Telegram shows them to the account.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatMemberRoster'
+              example:
+                channelId: 3f6b2a1c-8d4e-4f5a-9b6c-7d8e9f0a1b2c
+                chatId: 'channel:1987654321'
+                title: Sales team
+                complete: true
+                hiddenReason: null
+                items:
+                  - providerId: '700100200'
+                    role: owner
+                    bot: false
+                    name: Olena Kovalenko
+                    username: olenak
+                    phone: null
+                    contactId: null
+                  - providerId: '700100300'
+                    role: member
+                    bot: false
+                    name: Ivan Petrenko
+                    username: null
+                    phone: '+380501234567'
+                    contactId: 6e7f8a9b-0c1d-4e2f-a3b4-c5d6e7f8a9b0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
   /channels/{id}/chats/{chatId}/members/add:
     post:
       operationId: addChatMembers
@@ -32654,7 +32754,11 @@ components:
             Linqelio or by another admin), `chat.member_removed` (someone was
             removed — by Linqelio or by another admin), `chat.member_joined`
             (someone joined by themself, for example through an invite link)
-            and `chat.member_left` (someone left by themself). A
+            and `chat.member_left` (someone left by themself); and the
+            account's own access to such a chat, payload
+            `ChatAdminRightsEvent`: `chat.admin_rights_changed` (another
+            admin made the account an admin, changed its rights, took the
+            admin away or removed it from the chat). A
             subscription with a non-empty list receives a type added later
             only once it is added here with `updateWebhook`.
           items:
@@ -36889,7 +36993,8 @@ components:
         `contact.invite_redeemed` (payload `ContactInviteRedeemedEvent`),
         `contact.invite_conflict` (payload `ContactInviteConflictEvent`),
         `chat.member_added`, `chat.member_removed`, `chat.member_joined`,
-        `chat.member_left` (payload `ChatMemberEvent`) —
+        `chat.member_left` (payload `ChatMemberEvent`),
+        `chat.admin_rights_changed` (payload `ChatAdminRightsEvent`) —
         `channels:read` on the channel; `channel.qr` — `channels:manage` on the channel
         (`data.stage` says what changed; the QR itself is read with
         `getChannelStatus`); `settings.updated` — `settings:manage`;
@@ -39312,7 +39417,13 @@ components:
         `bitrix.dispatch_failed` — calls to the Bitrix24 portal or its events
         failed for good in the window (cabinet-wide); `channel.rating_drop` —
         the channel's rating is `threshold` steps (good → warning → critical)
-        worse than the best it had in the window.
+        worse than the best it had in the window; `chat.access_lost` — another
+        admin took the Telegram account's admin rights in a chat away (or
+        some of its member rights), or removed it from the chat, so its
+        members can no longer be managed through Linqelio: one open alert per
+        channel, `params.chats` counts the chats lost while it is open; not a
+        threshold rule (no `/alert-rules` entry), a person resolves it; the
+        chat itself is named in the `chat.admin_rights_changed` event.
       enum:
         - channel.health_low
         - channel.disconnected
@@ -39322,6 +39433,7 @@ components:
         - compliance.violation
         - bitrix.dispatch_failed
         - channel.rating_drop
+        - chat.access_lost
       x-enum-varnames:
         - AlertTypeHealthLow
         - AlertTypeDisconnected
@@ -39331,6 +39443,7 @@ components:
         - AlertTypeComplianceViolation
         - AlertTypeBitrixDispatchFailed
         - AlertTypeRatingDrop
+        - AlertTypeChatAccessLost
 
     AlertSeverity:
       type: string
@@ -39879,6 +39992,97 @@ components:
         - occurredAt
 
     # issue #320 (ADR-0134): a Telegram chat's membership changed.
+    ChatAdminRightsEvent:
+      type: object
+      description: >
+        The `data` of a `chat.admin_rights_changed` event: the access of a
+        Telegram account channel (`tg_client`) to one of its groups,
+        supergroups or channels changed, made by someone else — another admin
+        made the account an admin (`granted`), changed its rights while it
+        stays an admin (`changed`), took the admin away while it stays a
+        member (`revoked`), or removed it from the chat (`removed`). `role`,
+        `canInvite` and `canRemove` are the account's access now. `lost` is
+        true when a right was taken away (`revoked`, `removed`, or `changed`
+        with fewer member rights); such a change also raises the channel's
+        `chat.access_lost` alert. A change the account made itself (it left)
+        is not announced.
+      properties:
+        channelId:
+          type: string
+          description: The Telegram account channel.
+        kind:
+          type: string
+          description: The channel's kind (`tg_client`).
+        chatId:
+          type: string
+          description: >-
+            The chat address, as `listChannelChats` shows it (`chat:<id>` or
+            `channel:<id>`).
+        conversationId:
+          type: string
+          nullable: true
+          description: The chat's conversation; null when it has none.
+        change:
+          type: string
+          enum:
+            - granted
+            - changed
+            - revoked
+            - removed
+          x-enum-varnames:
+            - ChatAdminRightsChangeGranted
+            - ChatAdminRightsChangeChanged
+            - ChatAdminRightsChangeRevoked
+            - ChatAdminRightsChangeRemoved
+          description: >-
+            What happened to the account's access: `granted` — it was made an
+            admin; `changed` — it stays an admin with other rights;
+            `revoked` — the admin was taken away, it stays a member;
+            `removed` — it is no longer in the chat.
+        role:
+          type: string
+          enum:
+            - owner
+            - admin
+            - member
+            - none
+          x-enum-varnames:
+            - ChatAdminRightsRoleOwner
+            - ChatAdminRightsRoleAdmin
+            - ChatAdminRightsRoleMember
+            - ChatAdminRightsRoleNone
+          description: >-
+            What the account is in the chat now: `owner` — created it;
+            `admin` — one of its admins; `member` — a member without admin
+            rights; `none` — not in it.
+        canInvite:
+          type: boolean
+          description: Whether the account may add members now.
+        canRemove:
+          type: boolean
+          description: Whether the account may remove members now.
+        lost:
+          type: boolean
+          description: True when the change took a right away from the account.
+        actorProviderId:
+          type: string
+          description: The numeric Telegram id of who made the change; absent when Telegram did not say.
+        occurredAt:
+          type: string
+          format: date-time
+          description: When the change happened.
+      required:
+        - channelId
+        - kind
+        - chatId
+        - conversationId
+        - change
+        - role
+        - canInvite
+        - canRemove
+        - lost
+        - occurredAt
+
     ChatMemberEvent:
       type: object
       description: >
@@ -40287,6 +40491,99 @@ components:
         - channelId
         - complete
         - items
+
+    ChatMemberRoster:
+      type: object
+      description: The members of a managed Telegram chat (`listChatMembers`).
+      properties:
+        channelId:
+          type: string
+          description: The channel whose account read the list.
+        chatId:
+          type: string
+          description: The chat address, as requested.
+        title:
+          type: string
+          description: The chat's title.
+        complete:
+          type: boolean
+          description: >-
+            False when Telegram does not show this account the member list;
+            `items` is then empty and `hiddenReason` says why.
+        hiddenReason:
+          type: string
+          nullable: true
+          enum:
+            - hidden
+            - too_large
+          x-enum-varnames:
+            - ChatRosterHiddenReasonHidden
+            - ChatRosterHiddenReasonTooLarge
+          description: >-
+            Why the list is missing: `hidden` — the chat hides its members
+            from this account; `too_large` — more than 2000 members. Null when
+            `complete` is true.
+        items:
+          type: array
+          description: The members, owner and admins first.
+          items:
+            $ref: '#/components/schemas/ChatRosterMember'
+      required:
+        - channelId
+        - chatId
+        - title
+        - complete
+        - hiddenReason
+        - items
+
+    ChatRosterMember:
+      type: object
+      description: One member of a managed Telegram chat.
+      properties:
+        providerId:
+          type: string
+          description: The person's numeric Telegram id.
+        role:
+          type: string
+          enum:
+            - owner
+            - admin
+            - member
+          x-enum-varnames:
+            - ChatRosterRoleOwner
+            - ChatRosterRoleAdmin
+            - ChatRosterRoleMember
+          description: >-
+            The person's role in the chat: `owner` — created the chat;
+            `admin` — one of its admins; `member` — everyone else.
+        bot:
+          type: boolean
+          description: True for a bot.
+        name:
+          type: string
+          nullable: true
+          description: The person's name in Telegram; null when Telegram gave none.
+        username:
+          type: string
+          nullable: true
+          description: The person's @username without the `@`; null when they have none.
+        phone:
+          type: string
+          nullable: true
+          description: The phone as `+<digits>`, when Telegram discloses it to the account.
+        contactId:
+          type: string
+          format: uuid
+          nullable: true
+          description: The cabinet's contact for the person; null when they are not one.
+      required:
+        - providerId
+        - role
+        - bot
+        - name
+        - username
+        - phone
+        - contactId
 
     ChatMemberInput:
       type: object
