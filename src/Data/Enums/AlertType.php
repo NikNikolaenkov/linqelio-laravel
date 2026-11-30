@@ -19,4 +19,10 @@ enum AlertType: string
     case ComplianceViolation = 'compliance.violation';
     case BitrixDispatchFailed = 'bitrix.dispatch_failed';
     case ChannelRatingDrop = 'channel.rating_drop';
+
+    /**
+     * Another admin took the Telegram account's admin rights in a chat away,
+     * or removed it from the chat: one open alert per channel; resolve it by hand.
+     */
+    case ChatAccessLost = 'chat.access_lost';
 }

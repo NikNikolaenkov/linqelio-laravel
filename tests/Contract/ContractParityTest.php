@@ -122,6 +122,7 @@ final class Contract
 
         // Telegram chat members by chat address (ADR-0134).
         'listChannelChats' => 'chats()->list()',
+        'listChatMembers' => 'chats()->members()',
         'addChatMembers' => 'chats()->addMembers()',
         'removeChatMembers' => 'chats()->removeMembers()',
         'removeMemberFromChats' => 'chats()->removeEverywhere()',
@@ -995,6 +996,10 @@ function contractDrivers(): array
 
         'listChannelChats' => [
             'call' => fn (): array => Linqelio::chats()->list('ch-1')->chats,
+            'paged' => true,
+        ],
+        'listChatMembers' => [
+            'call' => fn (): array => Linqelio::chats()->members('ch-1', 'chat:1234567890')->members,
             'paged' => true,
         ],
         'addChatMembers' => [

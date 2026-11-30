@@ -7,8 +7,10 @@ namespace Linqelio\Laravel\Resources;
 use Linqelio\Laravel\Client\HttpClient;
 use Linqelio\Laravel\Data\Chats\ChannelChats;
 use Linqelio\Laravel\Data\Chats\ChatMember;
+use Linqelio\Laravel\Data\Chats\ChatMemberRoster;
 use Linqelio\Laravel\Data\Chats\ChatMembersResult;
 use Linqelio\Laravel\Data\Chats\ChatRemoval;
+use Linqelio\Laravel\Data\Enums\AlertType;
 
 /**
  * Members of the Telegram groups, supergroups and channels a Telegram account
@@ -23,7 +25,9 @@ use Linqelio\Laravel\Data\Chats\ChatRemoval;
  * read the results rather than trusting a 200. Membership changes, including
  * ones made in Telegram by others, arrive as the `chat.member_added`,
  * `chat.member_removed`, `chat.member_joined` and `chat.member_left` webhooks
- * (through the `WebhookReceived` event).
+ * (through the `WebhookReceived` event). When another admin takes the
+ * account's rights in a chat away, `chat.admin_rights_changed` arrives and the
+ * `chat.access_lost` alert ({@see AlertType::ChatAccessLost}) is raised.
  */
 final readonly class ChatsResource
 {
@@ -40,6 +44,17 @@ final readonly class ChatsResource
     }
 
     /**
+     * Who is in a chat the account administers, owner and admins first — also
+     * a chat where nobody has written yet. Check
+     * {@see ChatMemberRoster::$complete}: Telegram may hide the list (`hidden`)
+     * or it may be too long to read (`too_large`), and then it is empty.
+     */
+    public function members(string $channelId, string $chatId): ChatMemberRoster
+    {
+        return ChatMemberRoster::fromArray($this->client->get("/channels/{$channelId}/chats/{$chatId}/members")->data);
+    }
+
+    /**
      * Add people (1–50) to a chat. Someone Telegram refuses to add because of
      * their privacy settings is sent a personal invite link in a message
      * instead (`invite_queued`), so the key also needs `messages:send`.
@@ -51,7 +66,7 @@ final readonly class ChatsResource
     public function addMembers(string $channelId, string $chatId, array $members, ?string $idempotencyKey = null): ChatMembersResult
     {
         $response = $this->client->post("/channels/{$channelId}/chats/{$chatId}/members/add", [
-            'members' => self::members($members),
+            'members' => self::memberRows($members),
         ], idempotencyKey: $idempotencyKey);
 
         return ChatMembersResult::fromArray($response->data);
@@ -66,7 +81,7 @@ final readonly class ChatsResource
     public function removeMembers(string $channelId, string $chatId, array $members, ?string $idempotencyKey = null): ChatMembersResult
     {
         $response = $this->client->post("/channels/{$channelId}/chats/{$chatId}/members/remove", [
-            'members' => self::members($members),
+            'members' => self::memberRows($members),
         ], idempotencyKey: $idempotencyKey);
 
         return ChatMembersResult::fromArray($response->data);
@@ -97,7 +112,7 @@ final readonly class ChatsResource
      * @param  array<int, ChatMember|string>  $members
      * @return array<int, array<string, string>>
      */
-    private static function members(array $members): array
+    private static function memberRows(array $members): array
     {
         return array_values(array_map(
             static fn (ChatMember|string $m): array => (is_string($m) ? new ChatMember($m) : $m)->toArray(),
