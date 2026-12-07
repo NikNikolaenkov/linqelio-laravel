@@ -56,9 +56,28 @@ final readonly class Message
             status: MessageStatus::tryFrom((string) ($data['status'] ?? '')),
             providerMessageId: isset($data['providerMsgId']) ? (string) $data['providerMsgId'] : null,
             author: isset($data['author']) ? (string) $data['author'] : null,
-            meta: is_array($data['meta'] ?? null) ? $data['meta'] : [],
+            meta: self::metaOf($data),
             policyWarnings: PolicyFinding::listFrom($data, 'policyWarnings'),
         );
+    }
+
+    /**
+     * The message's metadata. A feed message carries none, and names the reason
+     * of a failed send as `failureReason` instead: it is kept under `error`,
+     * where a message read on its own has it, so failureReason() answers for both.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private static function metaOf(array $data): array
+    {
+        $meta = is_array($data['meta'] ?? null) ? $data['meta'] : [];
+        $reason = $data['failureReason'] ?? null;
+        if (! isset($meta['error']) && is_string($reason) && $reason !== '') {
+            $meta['error'] = $reason;
+        }
+
+        return $meta;
     }
 
     /**

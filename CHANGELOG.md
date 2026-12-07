@@ -9,6 +9,12 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Contract fixture synced with Linqelio's failure reason in feeds (Linqelio
+  #491) and the Instagram-via-Facebook app settings (Linqelio #483).
+  - **`Message::failureReason()`** now answers for a message read from a
+    conversation or contact feed too: the platform hands the reason of a failed
+    send out there as `failureReason` (a code such as
+    `viber_web: recipient_not_found`).
 - Contract fixture synced with Linqelio's Telegram chat roster and access alert
   (Linqelio #474, #475; ADR-0134).
   - **`chats()->members()`** (`listChatMembers`): who is in a chat the account
