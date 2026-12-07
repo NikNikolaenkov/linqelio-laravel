@@ -7,6 +7,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Testing\TestResponse;
 use Linqelio\Laravel\Data\Enums\MessageStatus;
+use Linqelio\Laravel\Data\Message;
 use Linqelio\Laravel\Events\MessageReceived;
 use Linqelio\Laravel\Events\MessageStatusChanged;
 use Linqelio\Laravel\Facades\Linqelio;
@@ -86,6 +87,24 @@ it('reports no failure reason for a message that did not fail', function (): voi
     ], 200)]);
 
     expect(Linqelio::messages()->find('01OUT')->failureReason())->toBeNull();
+});
+
+it('reads the failure reason of a feed message', function (): void {
+    // A feed message has no `meta`: the platform hands its reason out as
+    // `failureReason` (Linqelio #491).
+    $failed = Message::fromArray([
+        'id' => '01OUT', 'direction' => 'outbound', 'type' => 'text', 'text' => 'hi',
+        'status' => 'failed', 'failureReason' => 'viber_web: recipient_not_found',
+        'ts' => '2026-01-01T10:00:00Z',
+    ]);
+    $sent = Message::fromArray([
+        'id' => '02OUT', 'direction' => 'outbound', 'type' => 'text', 'text' => 'hi',
+        'status' => 'sent', 'failureReason' => 'viber_web: timeout',
+        'ts' => '2026-01-01T10:00:00Z',
+    ]);
+
+    expect($failed->failureReason())->toBe('viber_web: recipient_not_found')
+        ->and($sent->failureReason())->toBeNull();
 });
 
 it('turns a message.status delivery into a typed event', function (): void {

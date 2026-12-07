@@ -4168,9 +4168,9 @@ paths:
         Returns the settings of the platform's one Meta app — the app through
         which every cabinet connects Facebook Pages (`fb_page`) and Instagram
         accounts (`instagram`): its app id, the Facebook Login for Business
-        configuration id, the Instagram app id and the Graph API version. The
-        app secrets are never returned; `appSecretSet` and
-        `instagramAppSecretSet` say whether they are stored.
+        configuration id and the Graph API version (both kinds log in with
+        Facebook). The app secret is never returned; `appSecretSet` says
+        whether it is stored.
 
 
         Also returns the webhook verify token the platform generated
@@ -4208,10 +4208,8 @@ paths:
                 configured: true
                 appId: '100000000000001'
                 configId: '300000000000003'
-                instagramAppId: '200000000000002'
                 graphVersion: v26.0
                 appSecretSet: true
-                instagramAppSecretSet: true
                 verifyToken: 3f9c2a7e5b1d4c6a8e0f2b4d6a8c0e1f3a5b7c9d1e3f5a7b
                 urls:
                   oauthRedirect: https://messages.example.com/oauth/meta/callback
@@ -4229,8 +4227,8 @@ paths:
       summary: Set the platform's Meta app settings (platform operator)
       description: >-
         Stores the ids of the platform's Meta app (`appId`, `configId`,
-        `instagramAppId`, all digits as the Meta dashboard shows them) and,
-        optionally, its secrets. Every call replaces the ids; a secret that is
+        all digits as the Meta dashboard shows them) and, optionally, its
+        secret. Every call replaces the ids; a secret that is
         absent or empty keeps the stored one, so an operator can change the
         ids without re-entering the secrets. Secrets are write-only: they go
         to the secret store and no operation returns them.
@@ -4271,9 +4269,7 @@ paths:
             example:
               appId: '100000000000001'
               configId: '300000000000003'
-              instagramAppId: '200000000000002'
               appSecret: example-app-secret-not-real
-              instagramAppSecret: example-instagram-secret-not-real
       responses:
         '200':
           description: The stored settings (secrets omitted).
@@ -4285,10 +4281,8 @@ paths:
                 configured: true
                 appId: '100000000000001'
                 configId: '300000000000003'
-                instagramAppId: '200000000000002'
                 graphVersion: v26.0
                 appSecretSet: true
-                instagramAppSecretSet: true
                 verifyToken: 3f9c2a7e5b1d4c6a8e0f2b4d6a8c0e1f3a5b7c9d1e3f5a7b
                 urls:
                   oauthRedirect: https://messages.example.com/oauth/meta/callback
@@ -4338,7 +4332,7 @@ paths:
         destructive: false
         idempotent: false
         reason: >-
-          Finishes only in a person's browser (a Facebook or Instagram login);
+          Finishes only in a person's browser (a Facebook login);
           an agent cannot complete it.
       tags:
         - channels
@@ -4392,7 +4386,7 @@ paths:
       operationId: getMetaConnectGrant
       x-permission: 'channels:manage'
       x-platform-support: none
-      summary: List the accounts a Facebook or Instagram login found
+      summary: List the accounts a Facebook login found
       description: >-
         Returns what the login started by `startMetaConnect` found — the
         Facebook Pages the person manages, or their Instagram account — for
@@ -30012,10 +30006,10 @@ components:
           type: boolean
           description: >-
             true when the connect flow can run: the platform knows its public
-            address (`urls` is present), the app id and secret are stored and,
-            for Facebook Pages, the Login for Business configuration id; for
-            Instagram accounts, the Instagram app id and secret. false until
-            then, and `startMetaConnect` answers 409 `meta.app_not_configured`.
+            address (`urls` is present), the app id and secret are stored and
+            the Login for Business configuration id is set (Pages and Instagram
+            accounts both log in with Facebook). false until then, and
+            `startMetaConnect` answers 409 `meta.app_not_configured`.
         appId:
           type: string
           description: The Meta app id (App settings → Basic). Absent until set.
@@ -30025,20 +30019,12 @@ components:
             The Facebook Login for Business configuration id the Facebook login
             uses (Facebook Login for Business → Configurations). Absent until
             set.
-        instagramAppId:
-          type: string
-          description: >-
-            The Instagram app id of the app (Instagram → API setup with
-            Instagram login). Absent until set.
         graphVersion:
           type: string
           description: The Graph API version every call to Meta uses, e.g. `v26.0`.
         appSecretSet:
           type: boolean
           description: Whether the app secret is stored (its value is never returned).
-        instagramAppSecretSet:
-          type: boolean
-          description: Whether the Instagram app secret is stored (its value is never returned).
         verifyToken:
           type: string
           description: >-
@@ -30055,7 +30041,6 @@ components:
         - configured
         - graphVersion
         - appSecretSet
-        - instagramAppSecretSet
 
     MetaAppUrls:
       type: object
@@ -30066,8 +30051,8 @@ components:
         oauthRedirect:
           type: string
           description: >-
-            The OAuth redirect URI of Facebook Login for Business and of the
-            Instagram business login.
+            The OAuth redirect URI of Facebook Login for Business, used for
+            both Pages and Instagram accounts.
         webhook:
           type: string
           description: The webhook callback URL for the Page and Instagram objects.
@@ -30099,12 +30084,6 @@ components:
             The Facebook Login for Business configuration id, digits only.
             Needed to connect Facebook Pages.
           pattern: '^[0-9]{1,32}$'
-        instagramAppId:
-          type: string
-          description: >-
-            The Instagram app id, digits only. Needed to connect Instagram
-            accounts.
-          pattern: '^[0-9]{1,32}$'
         graphVersion:
           type: string
           description: The Graph API version to call, e.g. `v26.0`. Defaults to `v26.0`.
@@ -30113,11 +30092,6 @@ components:
           type: string
           writeOnly: true
           description: The app secret (write-only). Absent or empty keeps the stored one.
-          maxLength: 256
-        instagramAppSecret:
-          type: string
-          writeOnly: true
-          description: The Instagram app secret (write-only). Absent or empty keeps the stored one.
           maxLength: 256
         rotateVerifyToken:
           type: boolean
@@ -30162,7 +30136,7 @@ components:
         authorizeUrl:
           type: string
           description: >-
-            The Facebook or Instagram login page to open in the person's
+            The Facebook login page to open in the person's
             browser (a full-page navigation, not a frame). Works once.
         expiresAt:
           type: string
@@ -30250,7 +30224,8 @@ components:
       type: object
       description: >-
         The Instagram account linked to a Facebook Page, for information: it
-        connects on its own, with `startMetaConnect` and `kind: instagram`.
+        is its own channel, connected with `startMetaConnect` and
+        `kind: instagram`, through the same Facebook login and this Page.
       properties:
         id:
           type: string
@@ -30707,16 +30682,18 @@ components:
           type: string
           readOnly: true
           description: >
-            fb_page only, read-only. The id of the Facebook Page this channel
-            is, set when the Page was connected by logging in with Facebook.
-            Ignored when sent to updateChannelSettings.
+            fb_page and instagram, read-only. The id of the Facebook Page this
+            channel is (fb_page), or the Page its Instagram account is linked
+            through (instagram), set when the channel was connected by logging
+            in with Facebook. Ignored when sent to updateChannelSettings.
         instagramUserId:
           type: string
           readOnly: true
           description: >
             instagram only, read-only. The id of the Instagram professional
             account this channel is, set when it was connected by logging in
-            with Instagram. Ignored when sent to updateChannelSettings.
+            with Facebook (through the Page the account is linked to). Ignored
+            when sent to updateChannelSettings.
         device:
           $ref: '#/components/schemas/ChannelDeviceSettings'
       additionalProperties: false
@@ -32364,6 +32341,19 @@ components:
           format: date-time
         status:
           $ref: '#/components/schemas/MsgStatus'
+        # #491: why a failed message failed — additive.
+        failureReason:
+          type: string
+          description: >-
+            Why the message could not be sent, when its `status` is `failed`:
+            the same short code as the message's `meta.error` and the
+            `reason` of its `message.status` webhook — `<channel kind>:
+            <class>`, optionally prefixed `gave up after N attempts: `
+            (`viber_web: recipient_not_found`). The classes are listed with
+            `sendContactMessage`; more may be added, so treat an unknown
+            class as a plain failure. Absent for any other status, and for a
+            failed message whose reason was not recorded as such a code.
+          example: 'viber_web: recipient_not_found'
         media:
           $ref: '#/components/schemas/MediaInfo'
         # R10-A (#64, ADR-0062 §3): who wrote an inbound GROUP message.
