@@ -9,6 +9,17 @@ this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 
 ### Added
 
+- Contract fixture synced with Linqelio's restored attachments (Linqelio #519,
+  ADR-0141) and work chats (Linqelio #494, ADR-0140).
+  - A `message.updated` webhook can now carry `change: attachment_restored`: a
+    message that arrived without its file (the `attachment_unavailable` note)
+    has the file now, and its `type` and `content` changed — read it again with
+    `messages()->find()`. It arrives through `WebhookReceived` like every other
+    change.
+  - **`ErrorCode::ConversationWorkChat`** (`conversation.work_chat`): a send to
+    a chat the cabinet marked as a work chat is refused. Also
+    `WorkChatNotFound`, `WorkChatDisabled` and `WorkChatUnsupportedChannel`.
+    The work chat operations themselves are not wrapped yet.
 - Contract fixture synced with Linqelio's failure reason in feeds (Linqelio
   #491) and the Instagram-via-Facebook app settings (Linqelio #483).
   - **`Message::failureReason()`** now answers for a message read from a
