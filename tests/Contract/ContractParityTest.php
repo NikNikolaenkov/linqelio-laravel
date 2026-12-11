@@ -246,6 +246,13 @@ final class Contract
         'revokeCabinetKey' => 'platform:admin only',
         'rotateCabinetKey' => 'platform:admin only — an application cannot rotate the key it is holding',
 
+        // Work chats (Linqelio ADR-0140): a person marks a chat of the account
+        // as a work chat in the console, and it stops being stored. The package
+        // meets them only as the `conversation.work_chat` refusal of a send.
+        'listWorkChats' => 'work chats (ADR-0140) — not wrapped yet; a console decision so far',
+        'markConversationWorkChat' => 'work chats (ADR-0140) — not wrapped yet; a console decision so far',
+        'restoreWorkChat' => 'work chats (ADR-0140) — not wrapped yet; a console decision so far',
+
         // The dead-letter window spans every cabinet and a replay sends traffic
         // to somebody else's endpoint. platform:admin by design, so a client key
         // cannot reach it and wrapping it here would suggest otherwise.

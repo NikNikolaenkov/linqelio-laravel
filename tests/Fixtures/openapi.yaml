@@ -7885,6 +7885,12 @@ paths:
         body answers 200 with the original scheduled send and schedules
         nothing new; the same key with a different body is 409
         `idempotency.key_reused`.
+
+
+        A contact whose chat on the channel is marked as a work chat
+        (`markConversationWorkChat`) is refused now with 409
+        `conversation.work_chat`, as an immediate send is, and nothing is
+        scheduled.
       x-mcp:
         expose: true
         readOnly: false
@@ -7921,6 +7927,8 @@ paths:
         - message.type_unsupported
         - idempotency.key_reused
         - tenancy.suspended
+        # #494: a marked work chat.
+        - conversation.work_chat
         # ADR-0121: forum topics.
         - thread.not_found
         - provider.unavailable
@@ -9650,6 +9658,13 @@ paths:
 
         The answer 202 means "accepted", not "delivered": follow the outcome
         with `getMessage` or the `message.status` webhook.
+
+
+        A chat marked as a work chat (`markConversationWorkChat`) is hidden, so a
+        first send into its conversation is 404 `conversation.not_found`; a replay
+        of an earlier call with the same `Idempotency-Key` made after the mark is
+        409 `conversation.work_chat`, not the original message, and a message
+        queued before the mark fails with the reason class `work_chat`.
       x-mcp:
         expose: true
         readOnly: false
@@ -9706,6 +9721,7 @@ paths:
         - template.params_invalid
         # ADR-0121: forum topics.
         - thread.not_found
+        - conversation.work_chat
       responses:
         '202':
           description: >
@@ -9938,6 +9954,303 @@ paths:
           $ref: '#/components/responses/NotFound'
   # ===========================================================================
   # END R10-A group conversations
+  # ===========================================================================
+  # ===========================================================================
+  # BEGIN work chats (#494, ADR-0140; design 2026-12-07). The schemas are the
+  # "BEGIN work chats schemas" block at the end of components.schemas, the error
+  # codes the "work chats" block at the end of ErrorCode.
+  # ===========================================================================
+  /work-chats:
+    get:
+      operationId: listWorkChats
+      x-permission: 'messages:send'
+      x-platform-support: read
+      summary: List the chats taken out as work chats
+      description: >-
+        Lists the chats of the cabinet's connected numbers that were marked as
+        work chats (`markConversationWorkChat`): chats the organisation does
+        not want synchronised or stored. A marked chat is no longer a
+        conversation for any reader — the list is where it is found again and
+        given back (`restoreWorkChat`). Each item names the chat by its
+        `title` and kind only; the chat's address is never returned.
+
+
+        The latest activity first (`lastActivityAt` — the last frame dropped,
+        else the mark). `state` is `active` (marked, the default) or
+        `restored` (given back). For every channel the caller holds
+        `channels:manage` on the list has all the rows of the channel; on
+        any other channel in the caller's scope it has only the marks the
+        caller made by hand. `channelId` narrows to one channel; one outside
+        the caller's scope reads as an empty list. Paginated: pass
+        `pageInfo.nextCursor` back as `cursor`; `limit` defaults to 50, at most
+        100. A `cursor` that is not one of ours is 422
+        `validation.invalid_request`. The list works while the mechanic is
+        switched off (the rows are kept).
+      x-mcp:
+        expose: true
+        readOnly: true
+        destructive: false
+        idempotent: true
+      tags:
+        - conversations
+      parameters:
+        - name: state
+          in: query
+          required: false
+          description: Which rows; `active` when omitted.
+          schema:
+            $ref: '#/components/schemas/WorkChatState'
+        - name: channelId
+          in: query
+          required: false
+          description: Only the chats of this channel.
+          schema:
+            type: string
+            format: uuid
+        - name: cursor
+          in: query
+          required: false
+          description: Opaque; pass the `pageInfo.nextCursor` of the previous page.
+          schema:
+            type: string
+            maxLength: 200
+        - name: limit
+          in: query
+          required: false
+          description: Page size, 1 to 100; defaults to 50.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 50
+      x-error-codes:
+        - validation.invalid_request
+        - auth.invalid_key
+        - auth.key_expired
+        - auth.forbidden_scope
+        - auth.session_invalid
+        - auth.second_factor_required
+        - tenancy.cross_cabinet_denied
+      responses:
+        '200':
+          description: A page of work chats.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkChatList'
+              example:
+                enabled: true
+                items:
+                  - id: 7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                    channelId: 3f6b2a1c-8d4e-4f5a-9b6c-7d8e9f0a1b2c
+                    conversationId: 5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9
+                    title: Kyiv store — staff
+                    chatKind: group
+                    state: active
+                    category: work
+                    source: manual
+                    createdBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                    decidedBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                    createdAt: '2026-12-07T09:00:00Z'
+                    decidedAt: '2026-12-07T09:00:00Z'
+                    lastActivityAt: '2026-12-07T11:42:00Z'
+                    dropped24h: 18
+                    droppedTotal: 240
+                pageInfo: {}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /conversations/{id}/work-chat:
+    post:
+      operationId: markConversationWorkChat
+      x-permission: 'messages:send'
+      x-platform-support: none
+      summary: Take a conversation out as a work chat
+      description: >-
+        Marks the conversation's chat as a work chat (`category: work` — a
+        chat between colleagues, a service group) or a personal one
+        (`category: personal`): from then on the chat is not synchronised or
+        stored. Its messages stop being taken in (the frames are
+        acknowledged and dropped, leaving no text and no author — only
+        counters), the conversation and everything under it disappears for
+        every reader, a send into it is refused (409 `conversation.work_chat`)
+        and a queued one fails with the reason class `work_chat`. What was
+        stored before the mark is kept, hidden, until the chat is given back
+        with `restoreWorkChat`. One `conversation.excluded` event announces it.
+
+
+        Needs the cabinet's `work_chats` settings section switched on (else
+        409 `work_chat.disabled`), `messages:send` on the conversation's
+        channel (a conversation the caller cannot see, or on a channel the
+        caller may not send through, is 404 `conversation.not_found`) and a
+        direct or group conversation (the comments of a post are 422
+        `validation.invalid_request`). Only a chat of a `wa_web`,
+        `tg_client`, `viber_web` or `tg_bot` channel can be marked — the
+        kinds whose adapter keeps a marked chat's files out of storage; any
+        other channel kind is 409 `work_chat.unsupported_channel`. A
+        conversation that is already marked is hidden, so it is 404
+        `conversation.not_found` too. `note` (up to
+        300 characters) is kept with the mark for whoever reads the list; it
+        is not written to the audit trail. Audited as `work_chat.mark` with
+        the channel, the conversation, the source and the category only.
+
+
+        The answer is the new work chat. Marking a chat that was given back
+        earlier reuses its row.
+      x-mcp:
+        expose: true
+        readOnly: false
+        destructive: false
+        idempotent: false
+      tags:
+        - conversations
+      parameters:
+        - $ref: '#/components/parameters/ConversationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkWorkChatRequest'
+            example:
+              category: personal
+              note: Manager's family group
+      x-error-codes:
+        - validation.invalid_request
+        - auth.invalid_key
+        - auth.key_expired
+        - auth.forbidden_scope
+        - auth.session_invalid
+        - auth.second_factor_required
+        - auth.origin_rejected
+        - tenancy.cross_cabinet_denied
+        - tenancy.suspended
+        - conversation.not_found
+        - work_chat.disabled
+        - work_chat.unsupported_channel
+      responses:
+        '201':
+          description: The conversation was taken out; the work chat that records it.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkChat'
+              example:
+                id: 7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                channelId: 3f6b2a1c-8d4e-4f5a-9b6c-7d8e9f0a1b2c
+                conversationId: 5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9
+                title: Kyiv store — staff
+                chatKind: group
+                state: active
+                category: personal
+                source: manual
+                reason: Manager's family group
+                createdBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                decidedBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                createdAt: '2026-12-07T09:00:00Z'
+                decidedAt: '2026-12-07T09:00:00Z'
+                lastActivityAt: '2026-12-07T09:00:00Z'
+                dropped24h: 0
+                droppedTotal: 0
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  /work-chats/{id}/restore:
+    post:
+      operationId: restoreWorkChat
+      x-permission: 'messages:send'
+      x-platform-support: none
+      summary: Give a work chat back to the organisation
+      description: >-
+        Gives a marked chat back: its conversation, messages and contact
+        reappear for every reader and the chat is taken in again from the next
+        message. What the chat said while it was marked was not kept and does
+        not come back. The row stays, in state `restored`; one
+        `conversation.restored` event announces it. Audited as
+        `work_chat.restore` with the channel, the conversation, the source and
+        the category only.
+
+
+        Allowed for a caller who holds `channels:manage` on the chat's channel,
+        or who made the mark by hand (`source: manual`, `createdBy` is the
+        caller). Any other caller, a chat of a channel outside the caller's
+        scope and a row that is not active are 404 `work_chat.not_found`.
+        Works while the cabinet's `work_chats` section is switched off.
+      x-mcp:
+        expose: true
+        readOnly: false
+        destructive: false
+        idempotent: false
+      tags:
+        - conversations
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Work chat identifier (uuid), as `listWorkChats` shows it.
+          schema:
+            type: string
+            format: uuid
+      x-error-codes:
+        - validation.invalid_request
+        - auth.invalid_key
+        - auth.key_expired
+        - auth.forbidden_scope
+        - auth.session_invalid
+        - auth.second_factor_required
+        - auth.origin_rejected
+        - tenancy.cross_cabinet_denied
+        - tenancy.suspended
+        - work_chat.not_found
+      responses:
+        '200':
+          description: The chat was given back; its row, now `restored`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/WorkChat'
+              example:
+                id: 7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+                channelId: 3f6b2a1c-8d4e-4f5a-9b6c-7d8e9f0a1b2c
+                conversationId: 5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9
+                title: Kyiv store — staff
+                chatKind: group
+                state: restored
+                category: work
+                source: manual
+                createdBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                decidedBy: 8d9e0f1a-2b3c-4d5e-9f6a-7b8c9d0e1f2a
+                createdAt: '2026-12-07T09:00:00Z'
+                decidedAt: '2026-12-07T12:10:00Z'
+                lastActivityAt: '2026-12-07T11:42:00Z'
+                dropped24h: 18
+                droppedTotal: 240
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  # ===========================================================================
+  # END work chats
   # ===========================================================================
   # ===========================================================================
   # BEGIN R11-A groups: visibility while disabled (#129) and group management
@@ -10242,6 +10555,10 @@ paths:
         `channels:manage` on the channel; for a channel outside the caller's
         scope the answer is 404 `channel.not_found`. A platform rate limit is
         503 `provider.unavailable` with `Retry-After`.
+
+
+        Works on a chat marked as a work chat (`markConversationWorkChat`) too:
+        managing who is in a chat is not a message and is not refused.
       x-mcp:
         expose: true
         readOnly: true
@@ -10370,6 +10687,10 @@ paths:
         are `failed` with reason `rate_limited`, and `retryAfterSeconds` says
         how long to wait before repeating the call for them.
         Send an `Idempotency-Key` to make a retry safe.
+
+
+        Works on a chat marked as a work chat (`markConversationWorkChat`) too:
+        managing who is in a chat is not a message and is not refused.
       x-mcp:
         expose: true
         readOnly: false
@@ -10498,6 +10819,10 @@ paths:
         `rate_limited`; `retryAfterSeconds` says how long to wait before
         repeating the call for them.
         Send an `Idempotency-Key` to make a retry safe.
+
+
+        Works on a chat marked as a work chat (`markConversationWorkChat`) too:
+        managing who is in a chat is not a message and is not refused.
       x-mcp:
         expose: true
         readOnly: false
@@ -10605,6 +10930,10 @@ paths:
         409 `channel.capability_unsupported`). A chat in `chatIds` that does
         not exist or where the account cannot act is not a call error: it gets
         its own row in `results` (`failed`, with a `reason`).
+
+
+        Works on a chat marked as a work chat (`markConversationWorkChat`) too:
+        managing who is in a chat is not a message and is not refused.
       x-mcp:
         expose: true
         readOnly: false
@@ -10958,6 +11287,10 @@ paths:
         `chat_member_hook.not_found`. A channel that is not connected is 409
         `channel.not_connected`; Telegram asking to wait before anything was
         done is 503 `provider.unavailable` with `Retry-After`.
+
+
+        Works on a chat marked as a work chat (`markConversationWorkChat`) too:
+        managing who is in a chat is not a message and is not refused.
       x-mcp:
         expose: false
         readOnly: false
@@ -14595,6 +14928,12 @@ paths:
         quotas) may pass after `Retry-After`. 409
         `policy.confirmation_required` means the operator must confirm the
         returned warnings and send again with them in `acknowledgedWarnings`.
+
+
+        A chat marked as a work chat (`markConversationWorkChat`) takes no sends: a
+        replay of this call with the same `Idempotency-Key` made after the mark is
+        409 `conversation.work_chat`, not the original message, and a message
+        queued before the mark fails with the reason class `work_chat`.
       x-mcp:
         expose: false
         reason: >-
@@ -14652,6 +14991,7 @@ paths:
         - provider.unavailable
         - tenancy.suspended
         - tenancy.quota_exceeded
+        - conversation.work_chat
       responses:
         '200':
           description: A replay of the same Idempotency-Key — the original message.
@@ -16447,6 +16787,12 @@ paths:
         disconnected channel is 409 `channel.not_connected`; a transient
         failure of the messenger is 502 `provider.upstream_error` or 503
         `provider.unavailable`, and the private reply stays available.
+
+
+        A chat marked as a work chat (`markConversationWorkChat`) takes no sends: a
+        replay of this call with the same `Idempotency-Key` made after the mark is
+        409 `conversation.work_chat`, not the original message, and a message
+        queued before the mark fails with the reason class `work_chat`.
       x-mcp:
         expose: true
         readOnly: false
@@ -16484,6 +16830,7 @@ paths:
         - provider.unavailable
         - idempotency.key_reused
         - idempotency.in_progress
+        - conversation.work_chat
       responses:
         '201':
           description: The private reply was sent.
@@ -18009,8 +18356,9 @@ paths:
         optionally prefixed `gave up after N attempts: ` — classes `timeout`,
         `provider_unavailable`, `rate_limited`, `rejected`, `not_connected`,
         `channel_gone`, `recipient_not_found`, `media_unavailable`,
-        `thread_not_found`, `note_refused`, `gave_up`, `unknown` (more may be
-        added); `note_refused` means the messenger refused a recorded voice
+        `thread_not_found`, `note_refused`, `work_chat`, `gave_up`, `unknown` (more
+        may be added); `work_chat` means the chat was marked as a work chat
+        after the message was queued, so nothing was sent; `note_refused` means the messenger refused a recorded voice
         message or video note (the recipient does not accept them): send it
         again without `note`. `recipient_not_found` means nobody can be
         reached at the address, while the message and the channel are fine:
@@ -18045,6 +18393,12 @@ paths:
         Business API contact outside the 24-hour customer-service window only
         a template can be sent (`type: template`; see
         `listChannelTemplates`).
+
+
+        A chat marked as a work chat (`markConversationWorkChat`) takes no sends: a
+        replay of this call with the same `Idempotency-Key` made after the mark is
+        409 `conversation.work_chat`, not the original message, and a message
+        queued before the mark fails with the reason class `work_chat`.
       x-mcp:
         expose: true
         readOnly: false
@@ -18111,6 +18465,7 @@ paths:
         - template.params_invalid
         # ADR-0121: forum topics.
         - thread.not_found
+        - conversation.work_chat
       responses:
         # R8-D (#109, ADR-0082): SentMessage = the Envelope + policyWarnings.
         # NOTE: the handler answers a replay of the same Idempotency-Key with
@@ -18200,7 +18555,9 @@ paths:
         (`sendable: true`); `defer` — not now, retry at `retryAt`; `deny` —
         this send would be refused, `findings` say why. A suspended
         organization is answered as a `deny` finding with code
-        `tenancy.suspended`, not as an error. The answer is a snapshot: a
+        `tenancy.suspended`, not as an error; so is a contact whose chat is
+        marked as a work chat (check `work_chat`, code
+        `conversation.work_chat`). The answer is a snapshot: a
         limit can fill between the check and the send.
       x-mcp:
         expose: true
@@ -18770,6 +19127,12 @@ paths:
         (`policy.rate_limited`, `policy.daily_limit`, `policy.hourly_limit`)
         may pass after `Retry-After`. Refused while the organization is
         suspended.
+
+
+        A chat marked as a work chat (`markConversationWorkChat`) takes no sends: a
+        replay of this call with the same `Idempotency-Key` made after the mark is
+        409 `conversation.work_chat`, not the original message, and a message
+        queued before the mark fails with the reason class `work_chat`.
       x-mcp:
         expose: false
         reason: >-
@@ -18819,6 +19182,7 @@ paths:
         - tenancy.quota_exceeded
         # R10-C (#69, ADR-0092): a wa_cloud conversation outside the 24-hour window.
         - policy.service_window_closed
+        - conversation.work_chat
       responses:
         # R8-D (#109, ADR-0082): SentMessage = the Envelope + policyWarnings.
         '202':
@@ -27646,6 +28010,17 @@ components:
           (or outside the caller's channels).
         - `conversation.not_group` — (422) a group operation on a one-to-one
           conversation.
+        - `conversation.work_chat` — (409) the chat was marked as a work chat
+          (`markConversationWorkChat`): nothing is sent into it. A replay of an
+          idempotent send made before the mark gets this answer, not the
+          original message. Restore the chat with `restoreWorkChat` first.
+        - `work_chat.not_found` — (404) no such work chat in the cabinet, or
+          not one the caller may give back.
+        - `work_chat.disabled` — (409) the cabinet's `work_chats` settings
+          section is switched off, so nothing can be marked.
+        - `work_chat.unsupported_channel` — (409) chats of this channel kind
+          cannot be marked as work chats (its adapter stores a message's file
+          before the work-chat gate could drop it).
         - `group.members_unresolvable` — (422) none of the requested contacts
           can be reached on the channel; `errors[]` names each.
         - `chat.not_found` — (404) no such Telegram chat among the chats of the
@@ -28463,6 +28838,218 @@ components:
         - archive.no_chats
         - archive.import_failed
         # --- END archive import ---
+        # --- BEGIN work chats (#494, ADR-0140) ---
+        #   conversation.work_chat (409): a send into a chat marked as a work chat.
+        #   work_chat.not_found (404): no such work chat for the caller.
+        #   work_chat.disabled (409): the cabinet's work_chats section is off.
+        #   work_chat.unsupported_channel (409): the channel's kind cannot be marked.
+        - conversation.work_chat
+        - work_chat.not_found
+        - work_chat.disabled
+        - work_chat.unsupported_channel
+        # --- END work chats ---
+
+    # =========================================================================
+    # BEGIN work chats schemas (#494, ADR-0140). Mirrors internal/store/workchats.go.
+    # =========================================================================
+    WorkChatState:
+      type: string
+      description: >-
+        Where a work chat stands: `active` — marked, nothing of it is stored;
+        `restored` — given back by a person. `suggested` and `dismissed` are
+        reserved for the automatic suggestions of a later release.
+      enum:
+        - suggested
+        - active
+        - dismissed
+        - restored
+      x-enum-varnames:
+        - WorkChatStateSuggested
+        - WorkChatStateActive
+        - WorkChatStateDismissed
+        - WorkChatStateRestored
+
+    WorkChatCategory:
+      type: string
+      description: >-
+        Why the chat is not the organisation's to keep: `work` — colleagues'
+        own correspondence or a service group; `personal` — a private chat of
+        the number's owner; `duplicate` — set by the automatic rules of a
+        later release. A person chooses `work` or `personal`.
+      enum:
+        - work
+        - personal
+        - duplicate
+      x-enum-varnames:
+        - WorkChatCategoryWork
+        - WorkChatCategoryPersonal
+        - WorkChatCategoryDuplicate
+
+    WorkChatSource:
+      type: string
+      description: >-
+        Who decided: `manual` — a person (`markConversationWorkChat`);
+        `own_number`, `rule` and `ai` are for the automatic decisions of a
+        later release.
+      enum:
+        - manual
+        - own_number
+        - rule
+        - ai
+      x-enum-varnames:
+        - WorkChatSourceManual
+        - WorkChatSourceOwnNumber
+        - WorkChatSourceRule
+        - WorkChatSourceAi
+
+    MarkWorkChatRequest:
+      type: object
+      additionalProperties: false
+      description: The body of `markConversationWorkChat`.
+      properties:
+        category:
+          type: string
+          description: '`work` or `personal`.'
+          enum:
+            - work
+            - personal
+          x-enum-varnames:
+            - MarkWorkChatCategoryWork
+            - MarkWorkChatCategoryPersonal
+        note:
+          type: string
+          maxLength: 300
+          description: >-
+            An optional note for whoever reads the list (up to 300
+            characters). Not written to the audit trail.
+      required:
+        - category
+
+    WorkChat:
+      type: object
+      description: >-
+        A chat taken out of the organisation's sight (`markConversationWorkChat`).
+        It carries no chat address: the chat is named by `title` alone, and the
+        conversation it belonged to by `conversationId`, which no reader can
+        open while the chat is `active`.
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The row's id; pass it to `restoreWorkChat`.
+        channelId:
+          type: string
+          format: uuid
+          description: The channel the chat belongs to.
+        conversationId:
+          type: string
+          format: uuid
+          description: >-
+            The conversation of the chat. Absent for a chat that was marked
+            before it had one, or whose conversation was deleted.
+        title:
+          type: string
+          description: The group's subject or the person's name, as it was when marked.
+        chatKind:
+          type: string
+          description: '`direct` — one person; `group` — a group.'
+          enum:
+            - direct
+            - group
+          x-enum-varnames:
+            - WorkChatKindDirect
+            - WorkChatKindGroup
+        state:
+          $ref: '#/components/schemas/WorkChatState'
+        category:
+          $ref: '#/components/schemas/WorkChatCategory'
+        source:
+          $ref: '#/components/schemas/WorkChatSource'
+        reasonCode:
+          type: string
+          description: Why an automatic decision was taken; absent for a manual one.
+        reason:
+          type: string
+          description: The note given with the mark, if any.
+        createdBy:
+          type: string
+          description: Who marked the chat (the caller's id); absent for an automatic decision.
+        decidedBy:
+          type: string
+          description: Who took the latest decision (marked or gave the chat back).
+        createdAt:
+          type: string
+          format: date-time
+          description: When the row was first made (UTC, RFC 3339).
+        decidedAt:
+          type: string
+          format: date-time
+          description: When the latest decision was taken.
+        lastActivityAt:
+          type: string
+          format: date-time
+          description: The latest dropped frame, else the mark.
+        dropped24h:
+          type: integer
+          description: Frames dropped in the last 24 hours (hourly granularity).
+        droppedTotal:
+          type: integer
+          format: int64
+          description: Frames dropped since the mark. A count only, nothing of a frame is kept.
+      required:
+        - id
+        - channelId
+        - chatKind
+        - state
+        - category
+        - source
+        - createdAt
+        - dropped24h
+        - droppedTotal
+
+    WorkChatList:
+      type: object
+      description: A page of `listWorkChats`.
+      properties:
+        enabled:
+          type: boolean
+          description: >-
+            Whether the cabinet's `work_chats` section is switched on, i.e.
+            whether `markConversationWorkChat` is accepted. Read by every caller
+            of the list, also one who may not read the settings section (an
+            agent), so a client knows whether to offer the mark at all.
+        items:
+          type: array
+          description: The work chats of this page, latest activity first.
+          items:
+            $ref: '#/components/schemas/WorkChat'
+        pageInfo:
+          $ref: '#/components/schemas/PageInfo'
+      required:
+        - items
+        - enabled
+
+    WorkChatsSettings:
+      type: object
+      additionalProperties: false
+      description: >-
+        The work-chat mechanic (`work_chats` section). While `enabled` is off
+        nothing is marked and nothing hidden: switching it off gives every
+        marked chat back at once; switching it on again hides them again.
+      properties:
+        enabled:
+          type: boolean
+          default: false
+          description: >-
+            Whether chats marked as work chats are kept out: not synchronised,
+            not stored, not shown. Off by default.
+        auto_own_numbers:
+          type: boolean
+          default: true
+          description: >-
+            Whether a chat between two of the cabinet's own numbers is marked
+            automatically (a later release; stored now, not acted on yet).
+    # END work chats schemas
 
     # --- R6-C (#33, ADR-0051 §3): the quota refusal's problem extension --------
     QuotaExceeded:
@@ -32726,11 +33313,18 @@ components:
             messenger's own app is announced this way too, once when it is
             stored, so `messageId` can name a message the receiver has not
             seen yet — read it with `getMessage`), `message.updated` (a comment was
-            edited, hidden, shown again, deleted or answered privately —
+            edited, hidden, shown again, deleted or answered privately, or a
+            message that arrived without its file — the
+            `attachment_unavailable` note — has the file now and its `type`
+            and `content` changed: read it again with `getMessage`;
             `data.change` says which), `conversation.rekeyed` (a
             conversation's `chatId` changed, or a second conversation of the
             same chat was folded into it; payload
-            `ConversationRekeyedEvent`), `channel.status` (a channel's status
+            `ConversationRekeyedEvent`), `conversation.excluded` (a person
+            marked the conversation's chat as a work chat, so it disappears
+            from every reader; payload `{"channelId"}`, the event's aggregate is
+            the conversation id), `conversation.restored` (the chat was given
+            back; the same payload), `channel.status` (a channel's status
             changed), `channel.health_changed` (a channel's health rating
             changed), `alert.raised`, `alert.resolved`, `settings.updated`
             (a settings section got a new version),
@@ -35190,7 +35784,9 @@ components:
         recording (`CallsSettings`); `messaging_defaults` — what a send
         inherits when it says nothing: signature, locale, quiet hours
         (`MessagingDefaultsSettings`); `desk` — which operator desk the
-        cabinet uses: Chatwoot, Bitrix24 open lines or none (`DeskSettings`).
+        cabinet uses: Chatwoot, Bitrix24 open lines or none (`DeskSettings`);
+        `work_chats` — whether chats marked as work chats are kept out of the
+        cabinet (`WorkChatsSettings`).
       enum:
         - ai
         - ai_guard
@@ -35201,6 +35797,7 @@ components:
         - calls
         - messaging_defaults
         - desk
+        - work_chats
 
     CabinetSettingsSection:
       type: object
@@ -35256,7 +35853,8 @@ components:
             AiGuardSettings, ai_profile -> AiProfileSettings, compliance ->
             ComplianceSettings, notifications -> NotificationsSettings, exports ->
             ExportsSettings, calls -> CallsSettings, messaging_defaults ->
-            MessagingDefaultsSettings, desk -> DeskSettings. A failure is 400
+            MessagingDefaultsSettings, desk -> DeskSettings, work_chats ->
+            WorkChatsSettings. A failure is 400
             validation.invalid_request with one errors[] entry per offending key.
       required:
         - value
@@ -36974,10 +37572,15 @@ components:
         never message content or a pairing QR code; read the details through
         the API. Each type goes only to callers who may see it:
         `message.inbound`, `message.status`, `message.updated` (a comment
-        edited, hidden, shown again, deleted or answered privately; `data`
+        edited, hidden, shown again, deleted or answered privately, or a
+        message stored without its file that has it now; `data`
         carries `messageId`, `change` — `edited`, `hidden`, `unhidden`,
-        `deleted`, `answered_privately` — `channelId` and `chatId`),
+        `deleted`, `answered_privately`, `attachment_restored` —
+        `channelId` and `chatId`),
         `conversation.rekeyed` (payload `ConversationRekeyedEvent`),
+        `conversation.excluded` and `conversation.restored` (a chat was marked
+        as a work chat, or given back; `data` is `{"channelId"}`, the event's
+        aggregate is the conversation id),
         `channel.status`,
         `channel.health_changed`, `compliance.notice` and
         `contact.invite_redeemed` (payload `ContactInviteRedeemedEvent`),

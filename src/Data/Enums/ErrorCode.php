@@ -337,6 +337,15 @@ enum ErrorCode: string
     /** The egress probe could not be run (configuration or an unreachable exit). */
     case EgressCheckFailed = 'egress.check_failed';
 
+    /** The conversation's chat is marked as a work chat: it is hidden and takes no sends (Linqelio ADR-0140). */
+    case ConversationWorkChat = 'conversation.work_chat';
+    /** No such work chat mark in this cabinet. */
+    case WorkChatNotFound = 'work_chat.not_found';
+    /** The cabinet has the work chats mechanic switched off. */
+    case WorkChatDisabled = 'work_chat.disabled';
+    /** Chats of this channel kind cannot be marked as work chats. */
+    case WorkChatUnsupportedChannel = 'work_chat.unsupported_channel';
+
     /** Not in the registry: a code this package predates. */
     case Unknown = 'unknown';
 
